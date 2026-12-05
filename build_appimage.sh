@@ -11,7 +11,7 @@ set -euo pipefail
 
 PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 APP_NAME="Lily-Terminal-Assistant"
-APP_ID="io.github.wrath818.lily_terminal_assistant"
+APP_ID="io.github.anarkiadev.lily_terminal_assistant"
 VERSION="${VERSION:-1.0.0}"
 ARCH="${ARCH:-$(uname -m)}"
 BUILD_DIR="$PROJECT_DIR/build"

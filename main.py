@@ -114,52 +114,46 @@ def _palavras(texto):
     return [p for p in _SEPARADORES.split(texto) if p]
 
 
-def pontuar(dados, termos):
-    """Nota de um comando para a busca (0 = não serve).
+# Palavras que ajudam a frase mas não decidem nada ("espaço EM disco").
+PALAVRAS_VAZIAS = {
+    "a", "o", "as", "os", "de", "do", "da", "dos", "das", "em", "no", "na",
+    "nos", "nas", "e", "um", "uma", "para", "pra", "por", "com", "que",
+    "como", "meu", "minha", "se",
+}
 
-    Cada palavra digitada precisa aparecer em algum lugar. O que acerta o
-    próprio comando vale mais do que o que acerta a descrição, e o começo
-    de uma palavra vale mais do que o meio dela. Assim "ip" põe o
-    "ipconfig" e o "ip a" antes do "clip".
-    """
-    comando = normalizar(dados.get("comando", ""))
-    palavras_comando = _palavras(comando)
-    descricao = normalizar(dados.get("descricao", ""))
-    palavras_descricao = _palavras(descricao)
-    categoria = normalizar(dados.get("categoria", ""))
-    exemplo = normalizar(dados.get("exemplo", ""))
+# Jeitos diferentes de pedir a mesma coisa. Cada palavra aponta para
+# começos de palavra que aparecem nos comandos/descrições.
+_ENCERRAR = ("encerr", "fech", "kill", "finaliz")
+_EXTRAIR = ("extrai", "unzip", "descompact", "compress")
+_COMPACTAR = ("compact", "zip", "compress")
+_APAGAR = ("apag", "remov", "exclu", "delet", "rm")
+_DISCO = ("disco", "particao", "espaco", "armazen")
+_BAIXAR = ("baix", "download", "wget", "curl")
+_PROGRAMA = ("programa", "pacote", "app")
+SINONIMOS = {
+    "matar": _ENCERRAR, "fechar": _ENCERRAR, "finalizar": _ENCERRAR,
+    "encerrar": _ENCERRAR, "parar": _ENCERRAR,
+    "descompactar": _EXTRAIR, "extrair": _EXTRAIR, "dezipar": _EXTRAIR,
+    "deszipar": _EXTRAIR, "unzip": _EXTRAIR,
+    "compactar": _COMPACTAR, "zipar": _COMPACTAR, "comprimir": _COMPACTAR,
+    "apagar": _APAGAR, "deletar": _APAGAR, "excluir": _APAGAR,
+    "remover": _APAGAR, "del": _APAGAR,
+    "disco": _DISCO, "hd": _DISCO, "ssd": _DISCO, "armazenamento": _DISCO,
+    "espaco": ("espaco", "ocupa", "livre"),
+    "atualizar": ("atualiz", "upgrade", "update"),
+    "baixar": _BAIXAR, "download": _BAIXAR,
+    "memoria": ("memoria", "ram"), "ram": ("memoria", "ram"),
+    "internet": ("rede", "internet", "conex"),
+    "programa": _PROGRAMA, "programas": _PROGRAMA, "aplicativo": _PROGRAMA,
+    "app": _PROGRAMA, "pacote": _PROGRAMA,
+    "sistema": ("sistema", "pacote", "programa"),
+    "senha": ("senha", "chave", "key"),
+    "processo": ("processo", "programa", "tarefa"),
+}
 
-    total = 0
-    for termo in termos:
-        if comando == termo:
-            nota = 120
-        elif palavras_comando and palavras_comando[0] == termo:
-            nota = 100
-        elif comando.startswith(termo):
-            nota = 80
-        elif termo in palavras_comando:
-            nota = 60
-        elif any(p.startswith(termo) for p in palavras_comando):
-            nota = 45
-        elif termo in comando:
-            nota = 30
-        elif termo in palavras_descricao:
-            nota = 22
-        elif any(p.startswith(termo) for p in palavras_descricao):
-            nota = 16
-        elif termo in categoria:
-            nota = 12
-        elif termo in descricao:
-            nota = 8
-        elif termo in exemplo:
-            nota = 4
-        else:
-            nota = _nota_aproximada(termo, palavras_comando, palavras_descricao,
-                                    descricao, categoria)
-            if not nota:
-                return 0
-        total += nota
-    return total
+
+def _comeca(palavras, inicio):
+    return any(p.startswith(inicio) for p in palavras)
 
 
 def _radical(termo):
@@ -170,20 +164,109 @@ def _radical(termo):
     return termo[: max(4, len(termo) - 2)]
 
 
-def _nota_aproximada(termo, palavras_comando, palavras_descricao, descricao, categoria):
-    """Segunda chance: variações da palavra e texto sem hífen/espaço."""
+def _nota_do_termo(termo, c):
+    """Quanto uma palavra digitada vale para um comando (0 = não aparece).
+
+    O que acerta o próprio comando vale mais do que o que acerta a
+    descrição, e o começo de uma palavra vale mais do que o meio dela.
+    Assim "ip" põe o "ipconfig" e o "ip a" antes do "clip".
+    """
+    comando, pc = c["comando"], c["palavras_comando"]
+    descricao, pd = c["descricao"], c["palavras_descricao"]
+    if comando == termo:
+        return 120
+    if pc and pc[0] == termo:
+        return 100
+    if comando.startswith(termo):
+        return 80
+    if termo in pc:
+        return 60
+    if _comeca(pc, termo):
+        return 45
+    if termo in comando:
+        return 30
+    if termo in pd:
+        return 22
+    if _comeca(pd, termo):
+        return 16
+    if termo in c["categoria"]:
+        return 12
+    if termo in descricao:
+        return 8
+    if termo in c["exemplo"]:
+        return 4
+    # Segunda chance (vale a maior nota): variações ("copiar" acha "Copia"),
+    # sinônimos ("matar" acha "Encerra") e texto sem hífen ("wifi" acha "Wi-Fi").
+    notas = [0]
     radical = _radical(termo)
     if radical != termo:
-        if any(p.startswith(radical) for p in palavras_comando):
-            return 20
-        if any(p.startswith(radical) for p in palavras_descricao):
-            return 10
-        if radical in categoria:
-            return 6
-    # "wifi" acha "Wi-Fi", "ponto e virgula" não precisa de pontuação.
-    if len(termo) >= 3 and termo in _SEPARADORES.sub("", descricao):
-        return 6
-    return 0
+        if _comeca(pc, radical):
+            notas.append(20)
+        elif _comeca(pd, radical):
+            notas.append(10)
+        elif radical in c["categoria"]:
+            notas.append(6)
+    sinonimos = SINONIMOS.get(termo, ())
+    if sinonimos:
+        na_descricao = any(_comeca(pd, inicio) for inicio in sinonimos)
+        na_categoria = any(inicio in c["categoria"] for inicio in sinonimos)
+        if any(_comeca(pc, inicio) for inicio in sinonimos):
+            notas.append(14 + (3 if na_categoria else 0))
+        elif na_descricao:
+            notas.append(11 if na_categoria else 9)
+        elif na_categoria:
+            notas.append(7)
+    if len(termo) >= 3 and termo in c["descricao_junta"]:
+        notas.append(6)
+    return max(notas)
+
+
+def _preparar(dados):
+    comando = normalizar(dados.get("comando", ""))
+    descricao = normalizar(dados.get("descricao", ""))
+    return {
+        "comando": comando,
+        "palavras_comando": _palavras(comando),
+        "descricao": descricao,
+        "palavras_descricao": _palavras(descricao),
+        "descricao_junta": _SEPARADORES.sub("", descricao),
+        "categoria": normalizar(dados.get("categoria", "")),
+        "exemplo": normalizar(dados.get("exemplo", "")),
+    }
+
+
+def pontuar(dados, termos):
+    """(palavras encontradas, nota) de um comando para a busca."""
+    c = _preparar(dados)
+    acertos = total = 0
+    for termo in termos:
+        nota = _nota_do_termo(termo, c)
+        if nota:
+            total += nota
+            if termo not in PALAVRAS_VAZIAS:
+                acertos += 1
+    if " ".join(termos) == " ".join(c["comando"].split()):
+        total += 200          # digitou o comando inteiro, ex.: "ip a"
+    return acertos, total
+
+
+def buscar(comandos, texto):
+    """Comandos que batem com a busca, do mais ao menos relevante.
+
+    Primeiro os que têm todas as palavras importantes, depois os que têm
+    só algumas: uma frase como "matar processo" nunca fica sem resposta.
+    """
+    termos = normalizar(texto).split()
+    if not termos:
+        return list(comandos)
+    exige_palavra = any(t not in PALAVRAS_VAZIAS for t in termos)
+    notas = []
+    for i, dados in enumerate(comandos):
+        acertos, total = pontuar(dados, termos)
+        if acertos or (not exige_palavra and total):
+            notas.append((-acertos, -total, i, dados))
+    notas.sort(key=lambda n: n[:3])
+    return [n[3] for n in notas]
 
 # Aba aberta na primeira vez: a do sistema em que o app está rodando.
 SISTEMA_ATUAL = "windows" if sys.platform == "win32" else "linux"
@@ -351,13 +434,7 @@ class AssistenteFlutuante(QWidget):
 
     def filtrar_comandos(self, comandos, termo):
         """Comandos que batem com a busca, do mais ao menos relevante."""
-        termos = normalizar(termo).split()
-        if not termos:
-            return comandos
-        notas = [(pontuar(dados, termos), i, dados) for i, dados in enumerate(comandos)]
-        notas = [n for n in notas if n[0] > 0]
-        notas.sort(key=lambda n: (-n[0], n[1]))
-        return [dados for _nota, _i, dados in notas]
+        return buscar(comandos, termo)
 
     def trocar_segmento(self, segmento):
         self.segmento = segmento
