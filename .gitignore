@@ -1,0 +1,10 @@
+# Python
+__pycache__/
+*.pyc
+
+# Preferências locais (tema e aba escolhidos)
+preferencias.json
+
+# Builds
+build/
+dist/
