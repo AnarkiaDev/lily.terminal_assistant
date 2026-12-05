@@ -62,7 +62,8 @@ PROMPT = {"windows": "C:\\>", "linux": "$", "ambos": "$"}
 class ItemComando(QWidget):
     """Linha da lista: comando, selo de sistema, estrela e descrição."""
 
-    def __init__(self, dados, ao_alternar_favorito, mostrar_sistema=False):
+    def __init__(self, dados, ao_alternar_favorito, mostrar_sistema=False,
+                 mostrar_categoria=False):
         super().__init__()
         self.setObjectName("item_comando")
 
@@ -83,6 +84,12 @@ class ItemComando(QWidget):
         rotulo_comando.setObjectName("texto_comando")
         rotulo_comando.setTextFormat(Qt.TextFormat.PlainText)
         topo.addWidget(rotulo_comando, 1)
+
+        # Na busca a lista não tem grupos: a categoria vira um selo.
+        if mostrar_categoria and dados.get("categoria"):
+            selo_categoria = QLabel(dados["categoria"])
+            selo_categoria.setObjectName("selo")
+            topo.addWidget(selo_categoria, 0, Qt.AlignmentFlag.AlignVCenter)
 
         # Nas abas de sistema só "ambos" ganha selo; nos favoritos, todos.
         if sistema == "ambos" or mostrar_sistema:
@@ -316,11 +323,11 @@ def _cabecalho(janela):
     linha.setContentsMargins(0, 0, 0, 0)
     linha.setSpacing(8)
 
-    logo = QLabel(">_")
-    logo.setObjectName("logo")
-    logo.setFixedSize(24, 24)
-    logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    linha.addWidget(logo)
+    janela.logo = QLabel(">_")
+    janela.logo.setObjectName("logo")
+    janela.logo.setFixedSize(24, 24)
+    janela.logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    linha.addWidget(janela.logo)
 
     titulo = QLabel("Lily")
     titulo.setObjectName("titulo")

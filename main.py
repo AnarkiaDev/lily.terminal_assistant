@@ -12,11 +12,14 @@ interface fica em interface.py e os temas em temas.py.
 """
 
 import json
+import os
+import re
 import sys
+import unicodedata
 from pathlib import Path
 
 from PyQt6.QtCore import QEvent, Qt, QRect, QSize, QTimer
-from PyQt6.QtGui import QGuiApplication, QKeySequence, QShortcut
+from PyQt6.QtGui import QGuiApplication, QIcon, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
     QWidget,
@@ -40,11 +43,147 @@ from interface import (
 
 PASTA = Path(__file__).resolve().parent
 
-# O arquivo de comandos fica sempre ao lado deste script.
-CAMINHO_COMANDOS = PASTA / "comandos.json"
+# Arquivos que vêm junto com o programa (comandos.json original, ícone).
+# Empacotado pelo PyInstaller, eles ficam na pasta temporária _MEIPASS.
+PASTA_RECURSOS = Path(getattr(sys, "_MEIPASS", PASTA))
 
-# Preferências da janela (tema escolhido e última aba).
-CAMINHO_PREFERENCIAS = PASTA / "preferencias.json"
+
+def _pasta_dados():
+    """Onde ficam comandos.json e preferencias.json.
+
+    Rodando pelo código, ao lado deste script (como sempre foi).
+    Empacotado (.exe / AppImage), a pasta do programa é temporária e some
+    ao fechar, então os dados vão para a pasta de configurações do usuário:
+    %APPDATA%\\Lily\\terminal_assistant no Windows e
+    ~/.config/lily/terminal_assistant no Linux.
+    """
+    if not getattr(sys, "frozen", False):
+        return PASTA
+    if sys.platform == "win32":
+        base = os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming"
+        return Path(base) / "Lily" / "terminal_assistant"
+    base = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
+    return Path(base) / "lily" / "terminal_assistant"
+
+
+PASTA_DADOS = _pasta_dados()
+CAMINHO_COMANDOS = PASTA_DADOS / "comandos.json"
+CAMINHO_PREFERENCIAS = PASTA_DADOS / "preferencias.json"
+
+
+def preparar_pasta_dados():
+    """Na primeira vez do app empacotado, copia a lista de comandos que veio
+    com ele para a pasta do usuário (depois disso, ela é dele). A cópia
+    começa sem favoritos: cada pessoa marca os seus."""
+    try:
+        PASTA_DADOS.mkdir(parents=True, exist_ok=True)
+        original = PASTA_RECURSOS / "comandos.json"
+        if not CAMINHO_COMANDOS.exists() and original.exists():
+            comandos = json.loads(original.read_text(encoding="utf-8"))
+            for dados in comandos:
+                dados.pop("favorito", None)
+            CAMINHO_COMANDOS.write_text(
+                json.dumps(comandos, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8",
+            )
+    except (OSError, json.JSONDecodeError) as erro:
+        print(f"[Lily] Não foi possível preparar {PASTA_DADOS}: {erro}")
+
+
+def carregar_icone():
+    for nome in ("lily_terminal.svg", "lily_terminal.png"):
+        caminho = PASTA_RECURSOS / "icones" / nome
+        if caminho.exists():
+            return QIcon(str(caminho))
+    return QIcon()
+
+
+# ---------------------------------------------------------------------------
+# Busca
+# ---------------------------------------------------------------------------
+def normalizar(texto):
+    """Minúsculas e sem acentos: "exibição" acha "exibicao" e vice-versa."""
+    texto = unicodedata.normalize("NFKD", str(texto).casefold())
+    return "".join(c for c in texto if not unicodedata.combining(c))
+
+
+_SEPARADORES = re.compile(r"[^0-9a-z]+")
+
+
+def _palavras(texto):
+    return [p for p in _SEPARADORES.split(texto) if p]
+
+
+def pontuar(dados, termos):
+    """Nota de um comando para a busca (0 = não serve).
+
+    Cada palavra digitada precisa aparecer em algum lugar. O que acerta o
+    próprio comando vale mais do que o que acerta a descrição, e o começo
+    de uma palavra vale mais do que o meio dela. Assim "ip" põe o
+    "ipconfig" e o "ip a" antes do "clip".
+    """
+    comando = normalizar(dados.get("comando", ""))
+    palavras_comando = _palavras(comando)
+    descricao = normalizar(dados.get("descricao", ""))
+    palavras_descricao = _palavras(descricao)
+    categoria = normalizar(dados.get("categoria", ""))
+    exemplo = normalizar(dados.get("exemplo", ""))
+
+    total = 0
+    for termo in termos:
+        if comando == termo:
+            nota = 120
+        elif palavras_comando and palavras_comando[0] == termo:
+            nota = 100
+        elif comando.startswith(termo):
+            nota = 80
+        elif termo in palavras_comando:
+            nota = 60
+        elif any(p.startswith(termo) for p in palavras_comando):
+            nota = 45
+        elif termo in comando:
+            nota = 30
+        elif termo in palavras_descricao:
+            nota = 22
+        elif any(p.startswith(termo) for p in palavras_descricao):
+            nota = 16
+        elif termo in categoria:
+            nota = 12
+        elif termo in descricao:
+            nota = 8
+        elif termo in exemplo:
+            nota = 4
+        else:
+            nota = _nota_aproximada(termo, palavras_comando, palavras_descricao,
+                                    descricao, categoria)
+            if not nota:
+                return 0
+        total += nota
+    return total
+
+
+def _radical(termo):
+    """Começo da palavra, sem a terminação: "copiar" -> "copi",
+    "arquivos" -> "arquiv". Assim "copiar" acha "Copia" e "copiando"."""
+    if len(termo) < 5:
+        return termo
+    return termo[: max(4, len(termo) - 2)]
+
+
+def _nota_aproximada(termo, palavras_comando, palavras_descricao, descricao, categoria):
+    """Segunda chance: variações da palavra e texto sem hífen/espaço."""
+    radical = _radical(termo)
+    if radical != termo:
+        if any(p.startswith(radical) for p in palavras_comando):
+            return 20
+        if any(p.startswith(radical) for p in palavras_descricao):
+            return 10
+        if radical in categoria:
+            return 6
+    # "wifi" acha "Wi-Fi", "ponto e virgula" não precisa de pontuação.
+    if len(termo) >= 3 and termo in _SEPARADORES.sub("", descricao):
+        return 6
+    return 0
 
 # Aba aberta na primeira vez: a do sistema em que o app está rodando.
 SISTEMA_ATUAL = "windows" if sys.platform == "win32" else "linux"
@@ -167,6 +306,7 @@ class AssistenteFlutuante(QWidget):
             return
         self._preferencias[chave] = valor
         try:
+            CAMINHO_PREFERENCIAS.parent.mkdir(parents=True, exist_ok=True)
             with CAMINHO_PREFERENCIAS.open("w", encoding="utf-8") as arquivo:
                 json.dump(self._preferencias, arquivo, ensure_ascii=False, indent=2)
         except OSError as erro:
@@ -210,17 +350,14 @@ class AssistenteFlutuante(QWidget):
         return proprios + ambos
 
     def filtrar_comandos(self, comandos, termo):
-        """Filtra pelo termo no comando, descrição ou categoria."""
-        termo = termo.strip().casefold()
-        if not termo:
+        """Comandos que batem com a busca, do mais ao menos relevante."""
+        termos = normalizar(termo).split()
+        if not termos:
             return comandos
-        return [
-            dados
-            for dados in comandos
-            if termo in dados.get("comando", "").casefold()
-            or termo in dados.get("descricao", "").casefold()
-            or termo in dados.get("categoria", "").casefold()
-        ]
+        notas = [(pontuar(dados, termos), i, dados) for i, dados in enumerate(comandos)]
+        notas = [n for n in notas if n[0] > 0]
+        notas.sort(key=lambda n: (-n[0], n[1]))
+        return [dados for _nota, _i, dados in notas]
 
     def trocar_segmento(self, segmento):
         self.segmento = segmento
@@ -270,9 +407,14 @@ class AssistenteFlutuante(QWidget):
             self.atualizar_exemplo()
             return
 
+        buscando = bool(termo.strip())
         grupos = {}
-        for dados in comandos:
-            grupos.setdefault(dados.get("categoria", "geral") or "geral", []).append(dados)
+        if buscando:
+            # Busca: uma lista só, na ordem de relevância.
+            grupos["melhores resultados"] = comandos
+        else:
+            for dados in comandos:
+                grupos.setdefault(dados.get("categoria", "geral") or "geral", []).append(dados)
 
         mostrar_sistema = self.segmento == "favoritos"
         for categoria, itens in grupos.items():
@@ -286,7 +428,9 @@ class AssistenteFlutuante(QWidget):
             for dados in itens:
                 item = QListWidgetItem()
                 item.setData(Qt.ItemDataRole.UserRole, dados.get("comando", ""))
-                linha = ItemComando(dados, self.alternar_favorito, mostrar_sistema)
+                linha = ItemComando(
+                    dados, self.alternar_favorito, mostrar_sistema, buscando
+                )
                 item.setSizeHint(linha.sizeHint())
                 lista.addItem(item)
                 lista.setItemWidget(item, linha)
@@ -628,8 +772,11 @@ class AssistenteFlutuante(QWidget):
 
 
 if __name__ == "__main__":
+    preparar_pasta_dados()
     app = QApplication(sys.argv)
     app.setApplicationName("Lily Terminal Assistant")
+    app.setDesktopFileName("lily.terminal_assistant")
+    app.setWindowIcon(carregar_icone())
     janela = AssistenteFlutuante()
     janela.show()
     sys.exit(app.exec())
