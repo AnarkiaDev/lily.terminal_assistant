@@ -2054,6 +2054,11 @@ QToolTip {
     border: none; border-radius: 6px; font-size: 12px; padding: 0;
 }
 #fechar:hover { background: $painel; color: $destaque; }
+#apoio {
+    background: transparent; color: $fraco;
+    border: none; border-radius: 6px; font-size: 12px; padding: 0;
+}
+#apoio:hover { background: $painel; color: $destaque; }
 
 /* ---------- menu de temas ---------- */
 QMenu {

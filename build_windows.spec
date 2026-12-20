@@ -22,7 +22,7 @@ a = Analysis(
     [str(PROJECT_DIR / "main.py")],
     pathex=[str(PROJECT_DIR)],
     datas=datas,
-    hiddenimports=["interface", "temas"],
+    hiddenimports=["interface", "temas", "apoio"],
     excludes=["tkinter"],
     noarchive=False,
 )
