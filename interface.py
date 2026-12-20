@@ -35,6 +35,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from apoio import abrir_apoio
 from temas import cores_do_tema, nomes_dos_temas
 
 # Segmentos (abas) da lista: chave interna -> rótulo.
@@ -356,6 +357,17 @@ def _cabecalho(janela):
         janela.acoes_tema[nome] = acao
     janela.botao_tema.setMenu(janela.menu_temas)
     linha.addWidget(janela.botao_tema)
+
+    # Apoio ao Lily: só um ícone discreto, sem lembrete. Esta janela flutua
+    # por cima do terminal e um popup aqui atrapalharia.
+    janela.botao_apoio = QPushButton("☕")
+    janela.botao_apoio.setObjectName("apoio")
+    janela.botao_apoio.setFixedSize(24, 24)
+    janela.botao_apoio.setCursor(Qt.CursorShape.PointingHandCursor)
+    janela.botao_apoio.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    janela.botao_apoio.setToolTip("Apoiar o Lily: ele é grátis e feito por uma pessoa só")
+    janela.botao_apoio.clicked.connect(abrir_apoio)
+    linha.addWidget(janela.botao_apoio)
 
     janela.botao_fechar = QPushButton("✕")
     janela.botao_fechar.setObjectName("fechar")
